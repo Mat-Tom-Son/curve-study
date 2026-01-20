@@ -84,6 +84,35 @@ class TransformerBlock(nn.Module):
             "MLP": [self.mlp_up.weight, self.mlp_down.weight]  # Slack (MLP)
         }
 
+    def get_per_head_parameter_groups(self) -> Dict[str, Dict[str, List[torch.Tensor]]]:
+        """
+        Return parameters grouped by attention head for fine-grained analysis.
+        
+        Each head's QK and OV parameters are extracted as slices of the weight matrices.
+        Note: Returns tensor slices, not nn.Parameter objects.
+        
+        Returns:
+            Dict mapping head index (str) to {"QK": [...], "OV": [...]} tensors
+        """
+        d_head = self.config.d_head
+        n_heads = self.config.n_heads
+        
+        head_groups = {}
+        for h in range(n_heads):
+            start = h * d_head
+            end = (h + 1) * d_head
+            head_groups[f"head_{h}"] = {
+                "QK": [
+                    self.W_Q.weight[start:end, :],
+                    self.W_K.weight[start:end, :]
+                ],
+                "OV": [
+                    self.W_V.weight[start:end, :],
+                    self.W_O.weight[:, start:end]  # O projects from head dim
+                ]
+            }
+        return head_groups
+
 
 class ModularAdditionTransformer(nn.Module):
     """Transformer for modular addition task."""
@@ -137,3 +166,32 @@ class ModularAdditionTransformer(nn.Module):
             ])
 
         return groups
+
+    def get_per_layer_parameter_groups(self) -> Dict[str, Dict[str, List[nn.Parameter]]]:
+        """
+        Return parameters grouped by layer, then by QK/OV/MLP.
+        
+        Useful for layer-wise curvature analysis and block Fisher estimation.
+        
+        Returns:
+            Dict mapping layer index (str) to {"QK": [...], "OV": [...], "MLP": [...]}
+        """
+        layer_groups = {}
+        for idx, block in enumerate(self.blocks):
+            layer_groups[f"layer_{idx}"] = block.get_parameter_groups()
+        return layer_groups
+
+    def get_per_head_parameter_groups(self) -> Dict[str, Dict[str, Dict[str, List[torch.Tensor]]]]:
+        """
+        Return parameters grouped by layer, then by head, then by QK/OV.
+        
+        Useful for head-level heterogeneity analysis per Wang et al.
+        
+        Returns:
+            Dict mapping layer index to {head_idx: {"QK": [...], "OV": [...]}}
+        """
+        layer_head_groups = {}
+        for idx, block in enumerate(self.blocks):
+            layer_head_groups[f"layer_{idx}"] = block.get_per_head_parameter_groups()
+        return layer_head_groups
+

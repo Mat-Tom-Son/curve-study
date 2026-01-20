@@ -122,7 +122,8 @@ def main():
                     train_loader=train_loader,
                     weight_decay=config.training.weight_decay,
                     seed=seed,
-                    device=config.device
+                    device=config.device,
+                    instability_config=config.instability
                 )
                 sweep_results.run_id = f"{run_id}_cal{cal_size}"
 
@@ -131,6 +132,9 @@ def main():
                 sweep_results.save(results_path)
 
                 print(f"    Max safe LR: {sweep_results.max_safe_lr}")
+                print(f"    Critical LR: {sweep_results.critical_lr}")
+                if sweep_results.failure_mode_counts:
+                    print(f"    Failure modes: {sweep_results.failure_mode_counts}")
                 print(f"    Predicted LRs: {sweep_results.fisher_predicted_lr}")
 
     print("\n" + "=" * 60)

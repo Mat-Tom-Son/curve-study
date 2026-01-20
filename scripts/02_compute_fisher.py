@@ -20,6 +20,7 @@ from src.models import ModelConfig, ModularAdditionTransformer
 from src.data import get_dataloaders
 from src.training import TrainingState
 from src.fisher import estimate_fisher
+from src.fisher_block import estimate_block_fisher, compare_diagonal_vs_block
 
 
 def main():
@@ -118,6 +119,25 @@ def main():
                 # Print predicted LRs
                 predicted = fisher.predict_safe_lr()
                 print(f"    Predicted safe LRs: {predicted}")
+
+            # Block Fisher estimation (if enabled)
+            if config.block_fisher.enabled:
+                print(f"\n  Computing block Fisher for {run_id}...")
+                block_estimate = estimate_block_fisher(
+                    model=model,
+                    dataloader=val_loader,
+                    n_samples=config.block_fisher.n_samples,
+                    device=config.device,
+                    n_eig_iters=config.block_fisher.eigenvalue_iters
+                )
+                
+                block_path = output_dir / "block_fisher" / f"{run_id}_block.json"
+                block_estimate.save(block_path)
+                
+                summary = block_estimate.get_curvature_summary()
+                print("    Block Fisher summary:")
+                for group, stats in summary.items():
+                    print(f"      {group}: top_eig={stats['top_eigenvalue']:.6f}")
 
     print("\n" + "=" * 60)
     print("Fisher estimation complete!")

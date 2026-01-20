@@ -225,6 +225,20 @@ def main():
     print(f"\nOverall Prediction Accuracy: {pred_accuracy['accuracy']:.1%}")
     print(f"  ({pred_accuracy['n_correct']}/{pred_accuracy['n_predictions']} correct)")
 
+    # Failure mode analysis
+    failure_counts = {"stable": 0, "oscillatory": 0, "divergent": 0}
+    for res in sweep_results:
+        if hasattr(res, 'failure_mode_counts') and res.failure_mode_counts:
+            for mode, count in res.failure_mode_counts.items():
+                failure_counts[mode] = failure_counts.get(mode, 0) + count
+    
+    total_failures = sum(failure_counts.values())
+    if total_failures > 0:
+        print(f"\nEdge-of-Stability Analysis (Failure Modes):")
+        print(f"  Stable:      {failure_counts['stable']:3d} ({100*failure_counts['stable']/total_failures:.1f}%)")
+        print(f"  Oscillatory: {failure_counts['oscillatory']:3d} ({100*failure_counts['oscillatory']/total_failures:.1f}%)")
+        print(f"  Divergent:   {failure_counts['divergent']:3d} ({100*failure_counts['divergent']/total_failures:.1f}%)")
+
     # Generate figures
     print("\nGenerating figures...")
     plot_curvature_comparison(gs_curvature, figures_dir)

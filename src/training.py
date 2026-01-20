@@ -3,19 +3,24 @@ Training Loop
 =============
 
 Training infrastructure with checkpointing and convergence detection
-for the grokking regime.
+for the grokking regime. Now includes trajectory logging for curvature
+dynamics during training.
 """
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
-from dataclasses import dataclass
-from typing import List, Tuple
+from dataclasses import dataclass, field
+from typing import List, Tuple, Optional
 from pathlib import Path
 
 from src.models import ModelConfig, ModularAdditionTransformer
 from src.data import get_dataloaders
+from src.trajectory import (
+    TrajectoryConfig, TrajectoryMetrics, TrajectoryLog,
+    sample_trajectory_metrics
+)
 
 
 @dataclass
@@ -42,6 +47,7 @@ class TrainingState:
     train_losses: List[float]
     val_accs: List[Tuple[int, float]]
     config: dict
+    trajectory_metrics: Optional[List[dict]] = None  # Trajectory snapshots
 
     def save(self, path: Path):
         """Save checkpoint to disk."""
@@ -55,13 +61,17 @@ class TrainingState:
             "convergence_steps": self.convergence_steps,
             "train_losses": self.train_losses,
             "val_accs": self.val_accs,
-            "config": self.config
+            "config": self.config,
+            "trajectory_metrics": self.trajectory_metrics
         }, path)
 
     @classmethod
     def load(cls, path: Path) -> "TrainingState":
         """Load checkpoint from disk."""
         data = torch.load(path, weights_only=False)
+        # Handle loading older checkpoints without trajectory_metrics
+        if "trajectory_metrics" not in data:
+            data["trajectory_metrics"] = None
         return cls(**data)
 
 
@@ -87,10 +97,11 @@ def train_model(
     training_config: TrainingConfig,
     output_dir: Path,
     run_id: str,
-    device: str = "cuda"
+    device: str = "cuda",
+    trajectory_config: Optional[TrajectoryConfig] = None
 ) -> Tuple[ModularAdditionTransformer, TrainingState]:
     """
-    Train a model to convergence with checkpointing.
+    Train a model to convergence with checkpointing and optional trajectory logging.
 
     Args:
         model_config: Model architecture configuration
@@ -98,6 +109,7 @@ def train_model(
         output_dir: Directory to save checkpoints
         run_id: Unique identifier for this run
         device: Device to train on
+        trajectory_config: Optional trajectory logging configuration
 
     Returns:
         Trained model and final training state
@@ -124,12 +136,29 @@ def train_model(
     convergence_steps = 0
     best_val_acc = 0.0
 
+    # Trajectory logging
+    trajectory_log: Optional[TrajectoryLog] = None
+    if trajectory_config is not None and trajectory_config.enabled:
+        trajectory_log = TrajectoryLog(
+            run_id=run_id,
+            config={
+                "trajectory": {
+                    "log_every": trajectory_config.log_every,
+                    "fisher_samples": trajectory_config.fisher_samples,
+                    "eigenvalue_iters": trajectory_config.eigenvalue_iters
+                },
+                "model": model_config.__dict__,
+                "training": training_config.__dict__
+            }
+        )
+
     checkpoint_dir = Path(output_dir) / "checkpoints" / run_id
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     # Training loop
     model.train()
     train_iter = iter(train_loader)
+    current_val_acc = 0.0  # Track for trajectory logging
 
     for step in range(training_config.max_steps):
         # Get batch (cycle through data)
@@ -152,21 +181,21 @@ def train_model(
 
         # Evaluate
         if step % 100 == 0:
-            val_acc = evaluate(model, val_loader, device)
-            val_accs.append((step, val_acc))
+            current_val_acc = evaluate(model, val_loader, device)
+            val_accs.append((step, current_val_acc))
 
-            if val_acc > best_val_acc:
-                best_val_acc = val_acc
+            if current_val_acc > best_val_acc:
+                best_val_acc = current_val_acc
 
             # Check convergence
-            if val_acc >= training_config.convergence_threshold:
+            if current_val_acc >= training_config.convergence_threshold:
                 convergence_steps += 100
             else:
                 convergence_steps = 0
 
             print(
                 f"[{run_id}] Step {step}: loss={loss.item():.4f}, "
-                f"val_acc={val_acc:.4f}, convergence_steps={convergence_steps}"
+                f"val_acc={current_val_acc:.4f}, convergence_steps={convergence_steps}"
             )
 
             # Checkpoint
@@ -182,7 +211,8 @@ def train_model(
                     config={
                         "model": model_config.__dict__,
                         "training": training_config.__dict__
-                    }
+                    },
+                    trajectory_metrics=[m.to_dict() for m in trajectory_log.metrics] if trajectory_log else None
                 )
                 state.save(checkpoint_dir / f"step_{step:06d}.pt")
 
@@ -190,6 +220,27 @@ def train_model(
             if convergence_steps >= training_config.convergence_patience:
                 print(f"[{run_id}] Converged at step {step}")
                 break
+
+        # Trajectory logging (separate from eval frequency)
+        if trajectory_log is not None and step % trajectory_config.log_every == 0:
+            print(f"[{run_id}] Sampling trajectory metrics at step {step}...")
+            metrics = sample_trajectory_metrics(
+                model=model,
+                train_loader=train_loader,
+                val_loader=val_loader,
+                step=step,
+                train_loss=loss.item(),
+                val_acc=current_val_acc,
+                config=trajectory_config,
+                device=device
+            )
+            trajectory_log.append(metrics)
+
+    # Save trajectory log if enabled
+    if trajectory_log is not None:
+        trajectory_dir = Path(output_dir) / "trajectories"
+        trajectory_dir.mkdir(parents=True, exist_ok=True)
+        trajectory_log.save(trajectory_dir / f"{run_id}_trajectory.json")
 
     # Save final checkpoint
     final_state = TrainingState(
@@ -203,8 +254,10 @@ def train_model(
         config={
             "model": model_config.__dict__,
             "training": training_config.__dict__
-        }
+        },
+        trajectory_metrics=[m.to_dict() for m in trajectory_log.metrics] if trajectory_log else None
     )
     final_state.save(checkpoint_dir / "final.pt")
 
     return model, final_state
+

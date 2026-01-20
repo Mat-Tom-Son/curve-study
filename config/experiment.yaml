@@ -55,3 +55,30 @@ experiment:
     - 4
   output_dir: ./results
   device: cuda         # Use 'cpu' if no GPU available
+
+# ============================================================================
+# NEW: Trajectory Logging Configuration
+# ============================================================================
+trajectory:
+  enabled: true              # Enable curvature trajectory logging during training
+  log_every: 500             # Steps between trajectory samples
+  fisher_samples: 50         # Number of samples for fast Fisher estimation
+  eigenvalue_iters: 20       # Power iteration steps for top eigenvalue
+
+# ============================================================================
+# NEW: Block-Diagonal Fisher Configuration
+# ============================================================================
+block_fisher:
+  enabled: true              # Enable block Fisher estimation alongside diagonal
+  eigenvalue_iters: 20       # Power iteration steps for block eigenvalues
+  n_samples: 100             # Calibration samples for block Fisher
+
+# ============================================================================
+# NEW: Instability Detection Configuration (Edge-of-Stability)
+# ============================================================================
+instability:
+  track_per_step_loss: true  # Track full loss trajectory
+  oscillation_window: 0.2    # Last 20% of trajectory for oscillation calculation
+  divergence_threshold: 10.0 # 10x initial loss = divergence
+  collapse_accuracy_threshold: 0.60  # Accuracy below this = collapse
+

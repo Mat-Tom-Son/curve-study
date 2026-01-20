@@ -126,3 +126,100 @@ class TestModularAdditionTransformer:
         for name, param in model.named_parameters():
             assert param.grad is not None, f"No gradient for {name}"
             assert not torch.isnan(param.grad).any(), f"NaN gradient for {name}"
+
+    def test_per_layer_parameter_groups(self, model, config):
+        """Test per-layer parameter grouping."""
+        layer_groups = model.get_per_layer_parameter_groups()
+        
+        # Should have one entry per layer
+        assert len(layer_groups) == config.n_layers
+        
+        for layer_name, groups in layer_groups.items():
+            assert "layer_" in layer_name
+            assert "QK" in groups
+            assert "OV" in groups
+            assert "MLP" in groups
+            # Each layer should have 2 QK params (Q, K weights)
+            assert len(groups["QK"]) == 2
+            assert len(groups["OV"]) == 2
+            assert len(groups["MLP"]) == 2
+
+    def test_per_head_parameter_groups(self, model, config):
+        """Test per-head parameter grouping."""
+        head_groups = model.get_per_head_parameter_groups()
+        
+        # Should have one entry per layer
+        assert len(head_groups) == config.n_layers
+        
+        for layer_name, layer_heads in head_groups.items():
+            # Each layer should have n_heads entries
+            assert len(layer_heads) == config.n_heads
+            
+            for head_name, head_data in layer_heads.items():
+                assert "head_" in head_name
+                assert "QK" in head_data
+                assert "OV" in head_data
+                # Each head should have 2 QK tensors and 2 OV tensors
+                assert len(head_data["QK"]) == 2
+                assert len(head_data["OV"]) == 2
+
+    def test_per_layer_groups_cover_all_params(self):
+        """Test that per-layer groups cover all transformer block params."""
+        config = ModelConfig(n_layers=2)
+        model = ModularAdditionTransformer(config)
+        
+        layer_groups = model.get_per_layer_parameter_groups()
+        
+        # Count params from layer groups
+        layer_param_count = 0
+        for layer_name, groups in layer_groups.items():
+            for group_name, params in groups.items():
+                layer_param_count += sum(p.numel() for p in params)
+        
+        # Count params from blocks directly (excluding LayerNorms)
+        block_param_count = 0
+        for block in model.blocks:
+            block_param_count += block.W_Q.weight.numel()
+            block_param_count += block.W_K.weight.numel()
+            block_param_count += block.W_V.weight.numel()
+            block_param_count += block.W_O.weight.numel()
+            block_param_count += block.mlp_up.weight.numel()
+            block_param_count += block.mlp_down.weight.numel()
+        
+        assert layer_param_count == block_param_count
+
+
+class TestTransformerBlockPerHead:
+    """Tests for TransformerBlock per-head methods."""
+
+    @pytest.fixture
+    def config(self):
+        return ModelConfig(n_heads=4, d_model=128)
+
+    @pytest.fixture
+    def block(self, config):
+        return TransformerBlock(config)
+
+    def test_per_head_groups_structure(self, block, config):
+        """Test per-head parameter group structure."""
+        head_groups = block.get_per_head_parameter_groups()
+        
+        assert len(head_groups) == config.n_heads
+        
+        for h in range(config.n_heads):
+            assert f"head_{h}" in head_groups
+            assert "QK" in head_groups[f"head_{h}"]
+            assert "OV" in head_groups[f"head_{h}"]
+
+    def test_per_head_tensor_shapes(self, block, config):
+        """Test that per-head tensors have correct shapes."""
+        head_groups = block.get_per_head_parameter_groups()
+        d_head = config.d_model // config.n_heads
+        
+        for head_name, head_data in head_groups.items():
+            # Q and K slices: [d_head, d_model]
+            assert head_data["QK"][0].shape == (d_head, config.d_model)
+            assert head_data["QK"][1].shape == (d_head, config.d_model)
+            # V slice: [d_head, d_model], O slice: [d_model, d_head]
+            assert head_data["OV"][0].shape == (d_head, config.d_model)
+            assert head_data["OV"][1].shape == (config.d_model, d_head)

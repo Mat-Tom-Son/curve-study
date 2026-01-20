@@ -3,6 +3,7 @@ Configuration Loading Utilities
 ================================
 
 YAML configuration loading and parsing.
+Now includes trajectory, block Fisher, and instability configuration.
 """
 
 import yaml
@@ -12,8 +13,10 @@ from typing import List, Optional
 
 from src.models import ModelConfig
 from src.training import TrainingConfig
+from src.trajectory import TrajectoryConfig
 from src.fisher import FisherConfig
-from src.finetuning import SweepConfig
+from src.finetuning import SweepConfig, InstabilityConfig
+from src.fisher_block import BlockFisherConfig
 
 
 @dataclass
@@ -23,6 +26,11 @@ class ExperimentConfig:
     training: TrainingConfig
     fisher: FisherConfig
     sweep: SweepConfig
+    # New Phase 1-2 configurations
+    trajectory: TrajectoryConfig = field(default_factory=TrajectoryConfig)
+    block_fisher: BlockFisherConfig = field(default_factory=BlockFisherConfig)
+    instability: InstabilityConfig = field(default_factory=InstabilityConfig)
+    # Experiment-level settings
     depths: List[int] = field(default_factory=lambda: [1, 2, 4])
     seeds: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
     output_dir: str = "./results"
@@ -41,6 +49,23 @@ class ExperimentConfig:
             "sweep": {
                 "learning_rates": self.sweep.learning_rates,
                 "n_steps": self.sweep.n_steps
+            },
+            "trajectory": {
+                "enabled": self.trajectory.enabled,
+                "log_every": self.trajectory.log_every,
+                "fisher_samples": self.trajectory.fisher_samples,
+                "eigenvalue_iters": self.trajectory.eigenvalue_iters
+            },
+            "block_fisher": {
+                "enabled": self.block_fisher.enabled,
+                "eigenvalue_iters": self.block_fisher.eigenvalue_iters,
+                "n_samples": self.block_fisher.n_samples
+            },
+            "instability": {
+                "track_per_step_loss": self.instability.track_per_step_loss,
+                "oscillation_window": self.instability.oscillation_window,
+                "divergence_threshold": self.instability.divergence_threshold,
+                "collapse_accuracy_threshold": self.instability.collapse_accuracy_threshold
             },
             "depths": self.depths,
             "seeds": self.seeds,
@@ -67,6 +92,9 @@ def load_config(config_path: Path) -> ExperimentConfig:
     fisher_cfg = cfg.get("fisher", {})
     sweep_cfg = cfg.get("sweep", {})
     exp_cfg = cfg.get("experiment", {})
+    trajectory_cfg = cfg.get("trajectory", {})
+    block_fisher_cfg = cfg.get("block_fisher", {})
+    instability_cfg = cfg.get("instability", {})
 
     return ExperimentConfig(
         model=ModelConfig(
@@ -96,6 +124,23 @@ def load_config(config_path: Path) -> ExperimentConfig:
             ]),
             n_steps=sweep_cfg.get("n_steps", 100),
             eval_every=sweep_cfg.get("eval_every", 10)
+        ),
+        trajectory=TrajectoryConfig(
+            enabled=trajectory_cfg.get("enabled", True),
+            log_every=trajectory_cfg.get("log_every", 500),
+            fisher_samples=trajectory_cfg.get("fisher_samples", 50),
+            eigenvalue_iters=trajectory_cfg.get("eigenvalue_iters", 20)
+        ),
+        block_fisher=BlockFisherConfig(
+            enabled=block_fisher_cfg.get("enabled", True),
+            eigenvalue_iters=block_fisher_cfg.get("eigenvalue_iters", 20),
+            n_samples=block_fisher_cfg.get("n_samples", 100)
+        ),
+        instability=InstabilityConfig(
+            track_per_step_loss=instability_cfg.get("track_per_step_loss", True),
+            oscillation_window=instability_cfg.get("oscillation_window", 0.2),
+            divergence_threshold=instability_cfg.get("divergence_threshold", 10.0),
+            collapse_accuracy_threshold=instability_cfg.get("collapse_accuracy_threshold", 0.60)
         ),
         depths=exp_cfg.get("depths", [1, 2, 4]),
         seeds=exp_cfg.get("seeds", [0, 1, 2, 3, 4]),

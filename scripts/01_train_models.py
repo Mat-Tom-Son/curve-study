@@ -97,12 +97,16 @@ def main():
                 seed=seed
             )
 
+            # Trajectory config
+            trajectory_config = config.trajectory if config.trajectory.enabled else None
+
             model, state = train_model(
                 model_config=model_config,
                 training_config=training_config,
                 output_dir=output_dir,
                 run_id=run_id,
-                device=config.device
+                device=config.device,
+                trajectory_config=trajectory_config
             )
 
             print(f"[{run_id}] Final accuracy: {state.best_val_acc:.4f}")
