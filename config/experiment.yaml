@@ -1,0 +1,57 @@
+# ============================================================================
+# Curve Study: Experiment Configuration
+# ============================================================================
+# Curvature Without Trajectory: Post-Hoc Fisher Information for Fine-Tuning Safety
+# ============================================================================
+
+model:
+  n_layers: 1          # Overridden per-experiment (1, 2, or 4)
+  d_model: 128         # Model dimension
+  n_heads: 4           # Attention heads
+  d_mlp: 512           # MLP hidden dimension
+  p: 113               # Modulus for addition task
+  dropout: 0.0         # No dropout for grokking
+
+training:
+  lr: 1.0e-3           # Base learning rate
+  weight_decay: 1.0    # Strong weight decay (grokking regime)
+  batch_size: 512      # Training batch size
+  max_steps: 50000     # Maximum training steps
+  convergence_threshold: 0.99  # Validation accuracy target
+  convergence_patience: 1000   # Steps to sustain threshold before stopping
+  checkpoint_every: 500        # Checkpoint frequency
+
+fisher:
+  calibration_sizes:   # Calibration set sizes to test (H4)
+    - 100
+    - 500
+    - 1000
+  batch_size: 64       # Batch size for Fisher estimation
+
+sweep:
+  learning_rates:      # Learning rate sweep values
+    - 1.0e-1
+    - 5.0e-2
+    - 1.0e-2
+    - 5.0e-3
+    - 1.0e-3
+    - 5.0e-4
+    - 1.0e-4
+    - 5.0e-5
+    - 1.0e-5
+  n_steps: 100         # Fine-tuning steps per sweep
+  eval_every: 10       # Evaluation frequency
+
+experiment:
+  depths:              # Model depths to test (H3)
+    - 1
+    - 2
+    - 4
+  seeds:               # Random seeds (5 per condition)
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+  output_dir: ./results
+  device: cuda         # Use 'cpu' if no GPU available
